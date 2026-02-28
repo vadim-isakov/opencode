@@ -1,10 +1,11 @@
-import { createMemo } from "solid-js"
+import { createMemo, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { DateTime } from "luxon"
 import { filter, firstBy, flat, groupBy, mapValues, pipe, uniqueBy, values } from "remeda"
 import { createSimpleContext } from "@opencode-ai/ui/context"
 import { useProviders } from "@/hooks/use-providers"
 import { Persist, persisted } from "@/utils/persist"
+import { useGlobalSDK } from "./global-sdk"
 
 export type ModelKey = { providerID: string; modelID: string }
 
@@ -17,6 +18,7 @@ type Store = {
 }
 
 const RECENT_LIMIT = 5
+const PREFERENCES_KEY = "model_visibility"
 
 function modelKey(model: ModelKey) {
   return `${model.providerID}:${model.modelID}`
@@ -26,6 +28,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
   name: "Models",
   init: () => {
     const providers = useProviders()
+    const globalSDK = useGlobalSDK()
 
     const [store, setStore, _, ready] = persisted(
       Persist.global("model", ["model.v1"]),
@@ -35,6 +38,20 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
         variant: {},
       }),
     )
+
+    onMount(async () => {
+      try {
+        const response = await fetch(`${globalSDK.url}/preferences/${PREFERENCES_KEY}`)
+        if (response.ok) {
+          const data = await response.json()
+          if (data[PREFERENCES_KEY]?.user) {
+            setStore("user", data[PREFERENCES_KEY].user)
+          }
+        }
+      } catch (e) {
+        console.debug("Failed to fetch model visibility from server:", e)
+      }
+    })
 
     const available = createMemo(() =>
       providers.connected().flatMap((p) =>
@@ -124,6 +141,13 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
 
     const setVisibility = (model: ModelKey, state: boolean) => {
       update(model, state ? "show" : "hide")
+      fetch(`${globalSDK.url}/preferences/${PREFERENCES_KEY}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: store.user }),
+      }).catch((e) => {
+        console.debug("Failed to sync model visibility to server:", e)
+      })
     }
 
     const push = (model: ModelKey) => {
